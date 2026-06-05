@@ -1,0 +1,654 @@
+---
+title: "Project"
+output: html_document
+date: "2026-04-24"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(dplyr)
+library(tidyverse)
+library(Seurat)
+library(patchwork)
+library(ggplot2)
+```
+
+```{r}
+Data1 <- readRDS("~/bigdataSunilklab/ckittData/bpsc225k/Ath.rds")
+Data1$species <- "Arabidopsis"
+Data2 <- readRDS("~/bigdataSunilklab/ckittData/bpsc225k/rice.rds")
+Data2$species <- "Rice"
+Data3 <- readRDS("~/bigdataSunilklab/ckittData/bpsc225k/maize.rds")
+Data3$species <- "Maize"
+```
+
+
+```{r}
+DimPlot(Data1, reduction = "umap")
+DimPlot(Data1, reduction = "umap", group.by = "Celltype", alpha = 0.5)
+```
+
+```{r}
+DimPlot(Data2, reduction = "umap")
+DimPlot(Data2, reduction = "umap", group.by = "Celltype", alpha = 0.5)
+```
+
+```{r}
+DimPlot(Data3, reduction = "umap")
+DimPlot(Data3, reduction = "umap", group.by = "Celltype", alpha = 0.5)
+```
+
+use default assay for integration
+make one-one-one proxies
+```{r}
+maizeAthProxies <- read.csv("~/bigdataSunilklab/ckittData/bpsc225k/arabidopsis_maize_moderate_coexpressalog_table.csv")
+riceMaizeProxies <- read.csv("~/bigdataSunilklab/ckittData/bpsc225k/maize_rice_moderate_coexpressalog_table.csv")
+```
+
+```{r}
+maizeRiceAthProxies <- maizeAthProxies %>% full_join(riceMaizeProxies)
+maizeRiceAthProxies <- maizeRiceAthProxies %>% filter(!is.na(rice_jp.gene) & !is.na(arabidopsis.gene))
+```
+
+prep ath dataset for integration -> raw count
+```{r}
+raw_data1 <- GetAssayData(Data1, assay = "RNA", layer = "counts") 
+
+allData1Gene <- data.frame(oldName = row.names(raw_data1))
+allData1Gene <-  left_join(allData1Gene, maizeAthProxies, by = join_by(oldName == arabidopsis.gene))
+allData1Gene <- allData1Gene %>% select(oldName, maize.gene) %>% 
+  mutate(newName = case_when(is.na(maize.gene) ~ oldName,
+                             TRUE ~ maize.gene))
+
+rownames(raw_data1) <- allData1Gene$newName
+
+data1ForIntegration <- CreateSeuratObject(counts = raw_data1, meta.data = Data1@meta.data)
+
+
+raw_data1 <- GetAssayData(Data1, assay = "RNA", layer = "counts") 
+
+allData1Gene3Sp <- data.frame(oldName = row.names(raw_data1))
+allData1Gene3Sp <-  left_join(allData1Gene3Sp, maizeRiceAthProxies, by = join_by(oldName == arabidopsis.gene))
+allData1Gene3Sp <- allData1Gene3Sp %>% select(oldName, maize.gene) %>% 
+  mutate(newName = case_when(is.na(maize.gene) ~ oldName,
+                             TRUE ~ maize.gene))
+
+rownames(raw_data1) <- allData1Gene3Sp$newName
+data1For3Integration <- CreateSeuratObject(counts = raw_data1, meta.data = Data1@meta.data)
+```
+
+prep rice dataset for integration with two sp -> raw count
+```{r}
+raw_data2 <- GetAssayData(Data2, assay = "RNA", layer = "counts") 
+
+allData2Gene <- data.frame(oldName = row.names(raw_data2))
+allData2Gene <-  left_join(allData2Gene, riceMaizeProxies, by = join_by(oldName == rice_jp.gene))
+allData2Gene <- allData2Gene %>% select(oldName, maize.gene) %>% 
+  mutate(newName = case_when(is.na(maize.gene) ~ oldName,
+                             TRUE ~ maize.gene))
+
+rownames(raw_data2) <- allData2Gene$newName
+
+data2ForIntegration <- CreateSeuratObject(counts = raw_data2, meta.data = Data2@meta.data)
+
+
+raw_data2 <- GetAssayData(Data2, assay = "RNA", layer = "counts") 
+allData2Gene3Sp <- data.frame(oldName = row.names(raw_data2))
+allData2Gene3Sp <-  left_join(allData2Gene3Sp, maizeRiceAthProxies, by = join_by(oldName == rice_jp.gene))
+allData2Gene3Sp <- allData2Gene3Sp %>% select(oldName, maize.gene) %>% 
+  mutate(newName = case_when(is.na(maize.gene) ~ oldName,
+                             TRUE ~ maize.gene))
+
+rownames(raw_data2) <- allData2Gene3Sp$newName
+data2For3Integration <- CreateSeuratObject(counts = raw_data2, meta.data = Data2@meta.data)
+```
+
+prep maize dataset for integration -> raw count
+
+```{r}
+raw_data3 <- GetAssayData(Data3, assay = "RNA", layer = "counts") 
+
+data3ForIntegration <- CreateSeuratObject(counts = raw_data3, meta.data = Data3@meta.data)
+```
+
+
+combine data
+```{r}
+threeSp <- merge(data1For3Integration, y = c(data2For3Integration, data3ForIntegration), add.cell.ids = c("Ath", "rice", "maize"), project = "combine three species")
+```
+
+Start analysis on the new named 
+```{r}
+threeSp <- NormalizeData(threeSp)
+threeSp <- FindVariableFeatures(threeSp)
+threeSpTop10 <- head(VariableFeatures(threeSp), 10)
+```
+Make a variable feature graphs
+```{r}
+threeSpVaria <- VariableFeaturePlot(threeSp) +
+  ggtitle("Three Species Variable Genes")
+threeSpVariaLab <- LabelPoints(plot = threeSpVaria,
+                                          points = threeSpTop10, ynudge = 5, repel = TRUE, size = 3) +
+  ggtitle("Three Species Variable Genes")
+```
+
+```{r}
+threeSpVariaLab 
+ggsave("~/bigdataSunilklab/ckittOutput/bpsc225k/threeSpVariableFeatures.png")
+```
+continue with pipeline
+```{r}
+#three sp
+threeSp <- ScaleData(threeSp)
+threeSp <- RunPCA(threeSp)
+```
+
+```{r}
+ElbowPlot(threeSp, ndims = 50) + ggtitle("Three Species Elbow")
+ggsave("~/bigdataSunilklab/ckittOutput/bpsc225k/threeSpElbowPlot.png")
+```
+
+clustering and runUMAP
+```{r}
+#3 sp
+threeSp <- FindNeighbors(threeSp, dims = 1:20, reduction = "pca")
+threeSp <- FindClusters(threeSp, resolution = 0.5, cluster.name = "unintegrated_clusters")
+
+threeSp <- RunUMAP(threeSp, dims = 1:20, reduction = "pca", reduction.name = "umap.unintegrated")
+```
+
+```{r}
+# visualize by batch and cell type annotation
+#3 sp
+unIntegrateCluster <- DimPlot(threeSp, reduction = "umap.unintegrated", label = TRUE, alpha = 0.2) + ggtitle("Three Species")
+
+unIntegrateSpecies <- DimPlot(threeSp, reduction = "umap.unintegrated", group.by = c("species"), alpha = 0.2) + ggtitle("Three Species")
+
+unIntegrateCelltype <- DimPlot(threeSp, reduction = "umap.unintegrated", group.by = c("Celltype"), alpha = 0.2) + ggtitle("Three Species")
+```
+
+Show plot
+```{r}
+unIntegrateCluster
+ggsave("~/bigdataSunilklab/ckittOutput/bpsc225k/UMAP/unIntegrateCluster.png")
+unIntegrateSpecies
+ggsave("~/bigdataSunilklab/ckittOutput/bpsc225k/UMAP/unIntegrateSpecies.png")
+unIntegrateCelltype
+ggsave("~/bigdataSunilklab/ckittOutput/bpsc225k/UMAP/unIntegrateCelltype.png")
+```
+
+Integrate using CCA
+```{r}
+threeSp <- IntegrateLayers(
+  object = threeSp, method = CCAIntegration,
+  orig.reduction = "pca", new.reduction = "integrated.cca",
+  verbose = FALSE
+)
+```
+
+integrate using scvi
+```{r}
+# threeSp <- IntegrateLayers(object = threeSp, method = scVIIntegration, new.reduction = "integrated.scvi",
+    # conda_env = "../miniconda3/envs/scvi-env", verbose = FALSE)
+```
+
+```{r}
+threeSp <- FindNeighbors(threeSp, reduction = "integrated.cca", dims = 1:20)
+threeSp <- FindClusters(threeSp, resolution = 0.8, cluster.name = "cca_clusters")
+```
+
+run UMAP
+```{r}
+threeSp <- RunUMAP(threeSp, reduction = "integrated.cca", dims = 1:20, reduction.name = "umap.cca")
+```
+
+save unlabel data
+```{r}
+#save(threeSp, file = "~/bigdataSunilklab/ckittOutput/bpsc225k/SeuratObject/threeSp_cca_unlabeled_2026Jun05_res08.RData")
+#load("~/bigdataSunilklab/ckittOutput/bpsc225k/SeuratObject/threeSp_cca_unlabeled_2026Jun05_res08.RData")
+```
+
+```{r}
+threeSp <- threeSp %>% subset(subset = Celltype != "Unknow")
+DimPlot(threeSp,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "species",
+  combine = FALSE)
+ggsave("~/bigdataSunilklab/ckittOutput/bpsc225k/UMAP/CCAspecies.png")
+
+DimPlot(threeSp,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "Celltype",
+  combine = FALSE)
+ggsave("~/bigdataSunilklab/ckittOutput/bpsc225k/UMAP/CCACelltype.png")
+
+DimPlot(threeSp,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "cca_clusters",
+  combine = FALSE)
+ggsave("~/bigdataSunilklab/ckittOutput/bpsc225k/UMAP/CCA_2026Jun05_res08.png")
+```
+
+```{r}
+threeSp_vascular <- threeSp %>% subset(subset = Celltype %in% c("Root stele", "Pericycle", "Root procambium", "Phloem", "Companion cell", "Xylem", "Protoxylem", "Metaxylem"))
+
+threeSp_ground <- threeSp %>% subset(subset = Celltype %in% c("Root cortex", "Exodermis", "Root endodermis", "Root pith", "Sclerenchyma"))
+
+threeSp_dermal <- threeSp %>% subset(subset = Celltype %in% c("Root epidermis", "Root hair", "Non-hair"))
+
+threeSp_rootcap <- threeSp %>% subset(subset = Celltype %in% c("Root cap", "Columella root cap", "Lateral root cap"))
+
+threeSp_meristem <- threeSp %>% subset(subset = Celltype %in% c("Stem cell niche", "Meristematic cell", "G1/G0 phase", "S phase", "G2/M phase"))
+```
+
+```{r}
+DimPlot(threeSp_vascular,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "species",
+  combine = FALSE)
+
+DimPlot(threeSp_vascular,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "Celltype",
+  combine = FALSE)
+```
+
+```{r}
+DimPlot(threeSp_ground,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "species",
+  combine = FALSE)
+
+DimPlot(threeSp_ground,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "Celltype",
+  combine = FALSE)
+```
+
+```{r}
+DimPlot(threeSp_dermal,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "species",
+  combine = FALSE)
+
+DimPlot(threeSp_dermal,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "Celltype",
+  combine = FALSE)
+```
+
+```{r}
+DimPlot(threeSp_rootcap,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "species",
+  combine = FALSE)
+
+DimPlot(threeSp_rootcap,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "Celltype",
+  combine = FALSE)
+```
+
+```{r}
+DimPlot(threeSp_meristem,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "species",
+  combine = FALSE)
+
+DimPlot(threeSp_meristem,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "Celltype",
+  combine = FALSE)
+```
+
+
+//////two sp///////
+combine data rice maize
+```{r}
+riceMaizeSp <- merge(data2ForIntegration, y = data3ForIntegration, add.cell.ids = c("rice", "maize"), project = "riceMaize")
+```
+
+Start analysis on the new named 
+```{r}
+riceMaizeSp <- NormalizeData(riceMaizeSp)
+riceMaizeSp <- FindVariableFeatures(riceMaizeSp)
+riceMaizeSpTop10 <- head(VariableFeatures(riceMaizeSp), 10)
+```
+Make a variable feature graphs
+```{r}
+riceMaizeSpVaria <- VariableFeaturePlot(riceMaizeSp) +
+  ggtitle("Rice Maize Variable Genes")
+riceMaizeSpVariaLab <- LabelPoints(plot = riceMaizeSpVaria,
+                                          points = riceMaizeSpTop10, ynudge = 5, repel = TRUE, size = 3) +
+  ggtitle("Rice Maize Variable Genes")
+```
+
+```{r}
+riceMaizeSpVariaLab 
+ggsave("~/bigdataSunilklab/ckittOutput/bpsc225k/riceMaizeSpVariableFeatures.png")
+```
+continue with pipeline
+```{r}
+#three sp
+riceMaizeSp <- ScaleData(riceMaizeSp)
+riceMaizeSp <- RunPCA(riceMaizeSp)
+```
+
+```{r}
+ElbowPlot(riceMaizeSp, ndims = 50) + ggtitle("Rice Maize Elbow")
+ggsave("~/bigdataSunilklab/ckittOutput/bpsc225k/riceMaizeSpElbowPlot.png")
+```
+
+clustering and runUMAP
+```{r}
+#rice maize
+riceMaizeSp <- FindNeighbors(riceMaizeSp, dims = 1:30, reduction = "pca")
+riceMaizeSp <- FindClusters(riceMaizeSp, resolution = 0.5, cluster.name = "unintegrated_clusters")
+
+riceMaizeSp <- RunUMAP(riceMaizeSp, dims = 1:30, reduction = "pca", reduction.name = "umap.unintegrated")
+```
+
+```{r}
+# visualize by batch and cell type annotation
+#rice maize
+unIntegrateCluster <- DimPlot(riceMaizeSp, reduction = "umap.unintegrated", label = TRUE, alpha = 0.2) + ggtitle("Rice Maize")
+
+unIntegrateSpecies <- DimPlot(riceMaizeSp, reduction = "umap.unintegrated", group.by = c("species"), alpha = 0.2) + ggtitle("Rice Maize")
+
+unIntegrateCelltype <- DimPlot(riceMaizeSp, reduction = "umap.unintegrated", group.by = c("Celltype"), alpha = 0.2) + ggtitle("Rice Maize")
+```
+
+Show plot
+```{r}
+unIntegrateCluster
+ggsave("~/bigdataSunilklab/ckittOutput/bpsc225k/UMAP/riceMaizeunIntegrateCluster.png")
+unIntegrateSpecies
+ggsave("~/bigdataSunilklab/ckittOutput/bpsc225k/UMAP/riceMaizeunIntegrateSpecies.png")
+unIntegrateCelltype
+ggsave("~/bigdataSunilklab/ckittOutput/bpsc225k/UMAP/riceMaizeunIntegrateCelltype.png")
+```
+
+Integrate using CCA
+```{r}
+riceMaizeSp <- IntegrateLayers(
+  object = riceMaizeSp, method = CCAIntegration,
+  orig.reduction = "pca", new.reduction = "integrated.cca",
+  verbose = FALSE
+)
+```
+
+integrate using scvi
+```{r}
+# riceMaizeSp <- IntegrateLayers(object = riceMaizeSp, method = scVIIntegration, new.reduction = "integrated.scvi",
+    # conda_env = "../miniconda3/envs/scvi-env", verbose = FALSE)
+```
+
+```{r}
+riceMaizeSp <- FindNeighbors(riceMaizeSp, reduction = "integrated.cca", dims = 1:30)
+riceMaizeSp <- FindClusters(riceMaizeSp, resolution = 0.8, cluster.name = "cca_clusters")
+```
+
+run UMAP
+```{r}
+riceMaizeSp <- RunUMAP(riceMaizeSp, reduction = "integrated.cca", dims = 1:30, reduction.name = "umap.cca")
+```
+
+save unlabel data
+```{r}
+#save(riceMaizeSp, file = "~/bigdataSunilklab/ckittOutput/bpsc225k/SeuratObject/riceMaizeSp_cca_unlabeled_2026Jun05_res08.RData")
+#load("~/bigdataSunilklab/ckittOutput/bpsc225k/SeuratObject/riceMaizeSp_cca_unlabeled_2026Jun05_res08.RData")
+```
+
+```{r}
+riceMaizeSp <- riceMaizeSp %>% subset(subset = Celltype != "Unknow")
+DimPlot(riceMaizeSp,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "species",
+  combine = FALSE)
+ggsave("~/bigdataSunilklab/ckittOutput/bpsc225k/UMAP/riceMaizeCCAspecies.png")
+
+DimPlot(riceMaizeSp,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "Celltype",
+  combine = FALSE)
+ggsave("~/bigdataSunilklab/ckittOutput/bpsc225k/UMAP/riceMaizeCCACelltype.png")
+
+DimPlot(riceMaizeSp,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "cca_clusters",
+  combine = FALSE)
+ggsave("~/bigdataSunilklab/ckittOutput/bpsc225k/UMAP/riceMaizeCCA_2026Jun05_res08.png")
+```
+
+```{r}
+riceMaizeSp_vascular <- riceMaizeSp %>% subset(subset = Celltype %in% c("Root stele", "Pericycle", "Root procambium", "Phloem", "Companion cell", "Xylem", "Protoxylem", "Metaxylem"))
+
+riceMaizeSp_ground <- riceMaizeSp %>% subset(subset = Celltype %in% c("Root cortex", "Exodermis", "Root endodermis", "Root pith", "Sclerenchyma"))
+
+riceMaizeSp_dermal <- riceMaizeSp %>% subset(subset = Celltype %in% c("Root epidermis", "Root hair", "Non-hair"))
+
+riceMaizeSp_rootcap <- riceMaizeSp %>% subset(subset = Celltype %in% c("Root cap", "Columella root cap", "Lateral root cap"))
+
+riceMaizeSp_meristem <- riceMaizeSp %>% subset(subset = Celltype %in% c("Stem cell niche", "Meristematic cell", "G1/G0 phase", "S phase", "G2/M phase"))
+```
+
+```{r}
+DimPlot(riceMaizeSp_vascular,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "species",
+  combine = FALSE)
+
+DimPlot(riceMaizeSp_vascular,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "Celltype",
+  combine = FALSE)
+```
+
+```{r}
+DimPlot(riceMaizeSp_ground,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "species",
+  combine = FALSE)
+
+DimPlot(riceMaizeSp_ground,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "Celltype",
+  combine = FALSE)
+```
+
+```{r}
+DimPlot(riceMaizeSp_dermal,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "species",
+  combine = FALSE)
+
+DimPlot(riceMaizeSp_dermal,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "Celltype",
+  combine = FALSE)
+```
+
+```{r}
+DimPlot(riceMaizeSp_rootcap,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "species",
+  combine = FALSE)
+
+DimPlot(riceMaizeSp_rootcap,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "Celltype",
+  combine = FALSE)
+```
+
+```{r}
+DimPlot(riceMaizeSp_meristem,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "species",
+  combine = FALSE)
+
+DimPlot(riceMaizeSp_meristem,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "Celltype",
+  combine = FALSE)
+```
+
+
+Ath maize
+combine data
+```{r}
+Athmaize <- merge(data1ForIntegration, y = data3ForIntegration, add.cell.ids = c("Ath", "maize"), project = "combine Ath maize")
+```
+
+Start analysis on the new named 
+```{r}
+Athmaize <- NormalizeData(Athmaize)
+Athmaize <- FindVariableFeatures(Athmaize)
+AthmaizeTop10 <- head(VariableFeatures(Athmaize), 10)
+```
+Make a variable feature graphs
+```{r}
+AthmaizeVaria <- VariableFeaturePlot(Athmaize) +
+  ggtitle("Ath maize Variable Genes")
+AthmaizeVariaLab <- LabelPoints(plot = AthmaizeVaria,
+                                          points = AthmaizeTop10, ynudge = 5, repel = TRUE, size = 3) +
+  ggtitle("Ath maize Variable Genes")
+```
+
+```{r}
+AthmaizeVariaLab 
+ggsave("~/bigdataSunilklab/ckittOutput/bpsc225k/AthmaizeVariableFeatures.png")
+```
+continue with pipeline
+```{r}
+#three sp
+Athmaize <- ScaleData(Athmaize)
+Athmaize <- RunPCA(Athmaize)
+```
+
+```{r}
+ElbowPlot(Athmaize, ndims = 50) + ggtitle("Ath maize Elbow")
+ggsave("~/bigdataSunilklab/ckittOutput/bpsc225k/AthmaizeElbowPlot.png")
+```
+
+clustering and runUMAP
+```{r}
+#3 sp
+Athmaize <- FindNeighbors(Athmaize, dims = 1:30, reduction = "pca")
+Athmaize <- FindClusters(Athmaize, resolution = 0.5, cluster.name = "unintegrated_clusters")
+
+Athmaize <- RunUMAP(Athmaize, dims = 1:30, reduction = "pca", reduction.name = "umap.unintegrated")
+```
+
+```{r}
+# visualize by batch and cell type annotation
+#3 sp
+unIntegrateCluster <- DimPlot(Athmaize, reduction = "umap.unintegrated", label = TRUE, alpha = 0.2) + ggtitle("Ath maize")
+
+unIntegrateSpecies <- DimPlot(Athmaize, reduction = "umap.unintegrated", group.by = c("species"), alpha = 0.2) + ggtitle("Ath maize")
+
+unIntegrateCelltype <- DimPlot(Athmaize, reduction = "umap.unintegrated", group.by = c("Celltype"), alpha = 0.2) + ggtitle("Ath maize")
+```
+
+Show plot
+```{r}
+unIntegrateCluster
+ggsave("~/bigdataSunilklab/ckittOutput/bpsc225k/UMAP/AthmaizeunIntegrateCluster.png")
+unIntegrateSpecies
+ggsave("~/bigdataSunilklab/ckittOutput/bpsc225k/UMAP/AthmaizeunIntegrateSpecies.png")
+unIntegrateCelltype
+ggsave("~/bigdataSunilklab/ckittOutput/bpsc225k/UMAP/AthmaizeunIntegrateCelltype.png")
+```
+
+Integrate using CCA
+```{r}
+Athmaize <- IntegrateLayers(
+  object = Athmaize, method = CCAIntegration,
+  orig.reduction = "pca", new.reduction = "integrated.cca",
+  verbose = FALSE
+)
+```
+
+integrate using scvi
+```{r}
+# Athmaize <- IntegrateLayers(object = Athmaize, method = scVIIntegration, new.reduction = "integrated.scvi",
+    # conda_env = "../miniconda3/envs/scvi-env", verbose = FALSE)
+```
+
+```{r}
+Athmaize <- FindNeighbors(Athmaize, reduction = "integrated.cca", dims = 1:30)
+Athmaize <- FindClusters(Athmaize, resolution = 0.8, cluster.name = "cca_clusters")
+```
+
+run UMAP
+```{r}
+Athmaize <- RunUMAP(Athmaize, reduction = "integrated.cca", dims = 1:30, reduction.name = "umap.cca")
+```
+
+save unlabel data
+```{r}
+#save(Athmaize, file = "~/bigdataSunilklab/ckittOutput/bpsc225k/SeuratObject/Athmaize_cca_unlabeled_2026Jun05_res08.RData")
+#load("~/bigdataSunilklab/ckittOutput/bpsc225k/SeuratObject/Athmaize_cca_unlabeled_2026Jun05_res08.RData")
+```
+
+```{r}
+Athmaize <- Athmaize %>% subset(subset = Celltype != "Unknow")
+DimPlot(Athmaize,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "species",
+  combine = FALSE)
+ggsave("~/bigdataSunilklab/ckittOutput/bpsc225k/UMAP/AthmaizeCCAspecies.png")
+
+DimPlot(Athmaize,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "Celltype",
+  combine = FALSE)
+ggsave("~/bigdataSunilklab/ckittOutput/bpsc225k/UMAP/AthmaizeCCACelltype.png")
+
+DimPlot(Athmaize,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "cca_clusters",
+  combine = FALSE)
+ggsave("~/bigdataSunilklab/ckittOutput/bpsc225k/UMAP/AthmaizeCCA_2026Jun05_res08.png")
+```
+
+```{r}
+Athmaize_vascular <- Athmaize %>% subset(subset = Celltype %in% c("Root stele", "Pericycle", "Root procambium", "Phloem", "Companion cell", "Xylem", "Protoxylem", "Metaxylem"))
+
+Athmaize_ground <- Athmaize %>% subset(subset = Celltype %in% c("Root cortex", "Exodermis", "Root endodermis", "Root pith", "Sclerenchyma"))
+
+Athmaize_dermal <- Athmaize %>% subset(subset = Celltype %in% c("Root epidermis", "Root hair", "Non-hair"))
+
+Athmaize_rootcap <- Athmaize %>% subset(subset = Celltype %in% c("Root cap", "Columella root cap", "Lateral root cap"))
+
+Athmaize_meristem <- Athmaize %>% subset(subset = Celltype %in% c("Stem cell niche", "Meristematic cell", "G1/G0 phase", "S phase", "G2/M phase"))
+```
+
+```{r}
+DimPlot(Athmaize_vascular,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "species",
+  combine = FALSE)
+
+DimPlot(Athmaize_vascular,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "Celltype",
+  combine = FALSE)
+```
+
+```{r}
+DimPlot(Athmaize_ground,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "species",
+  combine = FALSE)
+
+DimPlot(Athmaize_ground,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "Celltype",
+  combine = FALSE)
+```
+
+```{r}
+DimPlot(Athmaize_dermal,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "species",
+  combine = FALSE)
+
+DimPlot(Athmaize_dermal,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "Celltype",
+  combine = FALSE)
+```
+
+```{r}
+DimPlot(Athmaize_rootcap,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "species",
+  combine = FALSE)
+
+DimPlot(Athmaize_rootcap,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "Celltype",
+  combine = FALSE)
+```
+
+```{r}
+DimPlot(Athmaize_meristem,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "species",
+  combine = FALSE)
+
+DimPlot(Athmaize_meristem,reduction = "umap.cca", label = FALSE, repel = TRUE, alpha = 0.2,
+  group.by = "Celltype",
+  combine = FALSE)
+```
+
+
+
+
+
+
+
+
+
